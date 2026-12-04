@@ -9,6 +9,7 @@ import tarfile
 import tempfile
 import urllib.request
 import fcntl
+from urllib.parse import unquote, urlsplit
 from pathlib import Path
 
 CONFIG_FILE = Path("/etc/fml_pkg_bin.conf")
@@ -27,6 +28,82 @@ def valid_pkg_name(pkg_name: object) -> bool:
         and PACKAGE_NAME_RE.fullmatch(pkg_name) is not None
     )
 
+def validate_repo_data(data: object) -> None:
+    if not isinstance(data, dict) or not data:
+        raise ValueError("Repository index must be a non-empty JSON object")
+
+    for name, info in data.items():
+        if not valid_pkg_name(name):
+            raise ValueError(f"Invalid package name: {name!r}")
+
+        if not isinstance(info, dict):
+            raise ValueError(f"{name}: package entry must be an object")
+
+        version = info.get("version")
+
+        if (
+            not isinstance(version, str)
+            or not version
+            or version != version.strip()
+            or len(version) > 128
+            or any(ord(char) < 32 for char in version)
+        ):
+            raise ValueError(f"{name}: invalid package version")
+
+        url = info.get("url")
+
+        if (
+            not isinstance(url, str)
+            or not url
+            or url != url.strip()
+            or any(char.isspace() for char in url)
+        ):
+            raise ValueError(f"{name}: invalid package URL")
+
+        parsed = urlsplit(url)
+
+        if parsed.scheme or parsed.netloc:
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.fragment
+            ):
+                raise ValueError(f"{name}: only valid HTTPS URLs are allowed")
+        else:
+            decoded_path = unquote(parsed.path)
+
+            if (
+                not decoded_path
+                or decoded_path.startswith("/")
+                or "\\" in decoded_path
+                or parsed.query
+                or parsed.fragment
+                or any(part in ("", ".", "..") for part in decoded_path.split("/"))
+            ):
+                raise ValueError(f"{name}: unsafe relative package URL")
+
+        depends = info.get("depends", [])
+
+        if not isinstance(depends, list):
+            raise ValueError(f"{name}: depends must be a list")
+
+        if any(not valid_pkg_name(dep) for dep in depends):
+            raise ValueError(f"{name}: invalid dependency name")
+
+        if len(depends) != len(set(depends)):
+            raise ValueError(f"{name}: duplicate dependencies")
+
+        if name in depends:
+            raise ValueError(f"{name}: package cannot depend on itself")
+
+    for name, info in data.items():
+        for dep in info.get("depends", []):
+            if dep not in data:
+                raise ValueError(
+                    f"{name}: dependency '{dep}' is missing from repository"
+                )
 
 def get_repo_url() -> str:
     if CONFIG_FILE.exists():
@@ -152,17 +229,7 @@ def sync_repo():
             temp_path.read_text(encoding="utf-8")
         )
 
-        if not isinstance(repo_data, dict):
-            raise ValueError("Repository index must be a JSON object")
-        invalid_names = [
-            name for name in repo_data
-            if not valid_pkg_name(name)
-        ]
-
-        if invalid_names:
-            raise ValueError(
-                f"Invalid package names: {invalid_names!r}"
-            )
+        validate_repo_data(repo_data)
 
         with temp_path.open("rb+") as downloaded_file:
             os.fsync(downloaded_file.fileno())
