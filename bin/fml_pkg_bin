@@ -307,11 +307,67 @@ def remove_pkg(pkg_name: str):
         print(f"[!] Манифест '{pkg_name}' не найден.", file=sys.stderr)
         sys.exit(1)
 
+    own_paths = []
+    other_owners = {}
+
+    def canonical_manifest_path(path: Path) -> str:
+        try:
+            return str(path.parent.resolve(strict=False) / path.name)
+        except (OSError, RuntimeError) as e:
+            raise ValueError(
+                f"Cannot resolve manifest path {path}: {e}"
+            ) from e
+
+    try:
+        own_paths = [
+            line
+            for line in manifest_file.read_text(
+                encoding="utf-8"
+            ).splitlines()
+            if line
+        ]
+
+        for other_manifest in MANIFESTS_DIR.glob("*.list"):
+            if other_manifest == manifest_file:
+                continue
+
+            other_pkg = other_manifest.stem
+
+            for owned_path in other_manifest.read_text(
+                encoding="utf-8"
+            ).splitlines():
+                if owned_path:
+                    key = canonical_manifest_path(Path(owned_path))
+                    other_owners.setdefault(key, []).append(other_pkg)
+
+        shared_paths = {}
+
+        for f_str in own_paths:
+            key = canonical_manifest_path(Path(f_str))
+            owners = other_owners.get(key, [])
+
+            if owners:
+                shared_paths[f_str] = owners
+
+    except (OSError, RuntimeError, ValueError) as e:
+        print(f"[!] Cannot validate package ownership: {e}", file=sys.stderr)
+        sys.exit(1)
+
     print(f"[*] Удаление {pkg_name}...")
+
     dirs_to_check = set()
-    for f_str in manifest_file.read_text().splitlines():
+
+    for f_str in own_paths:
         p = Path(f_str)
         dirs_to_check.add(p.parent)
+
+        if f_str in shared_paths:
+            print(
+                f"[!] Keeping {p}: also owned by "
+                f"{', '.join(shared_paths[f_str])}"
+            )
+            continue
+
         if p.exists() or p.is_symlink():
             p.unlink()
 
