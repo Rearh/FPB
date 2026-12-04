@@ -7,6 +7,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+import fcntl
 from pathlib import Path
 
 CONFIG_FILE = Path("/etc/fml_pkg_bin.conf")
@@ -15,6 +16,7 @@ DB_DIR = Path("/var/lib/fml_pkg_bin")
 REPO_CACHE = DB_DIR / "repo.json"
 INSTALLED_DB = DB_DIR / "installed.json"
 MANIFESTS_DIR = DB_DIR / "manifests"
+LOCK_FILE = DB_DIR / "lock"
 
 
 def get_repo_url() -> str:
@@ -71,7 +73,27 @@ def save_json(path: Path, data: dict):
             except OSError:
                 pass
 
+def acquire_lock():
+    lock_file = None
 
+    try:
+        DB_DIR.mkdir(parents=True, exist_ok=True)
+
+        lock_file = LOCK_FILE.open("a", encoding="utf-8")
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+
+        init_db()
+        return lock_file
+
+    except OSError as e:
+        if lock_file is not None:
+            lock_file.close()
+
+        print(
+            f"[!] Cannot acquire package manager lock: {e}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 def sync_repo():
     init_db()
     url = f"{get_repo_url()}/repo.json"
@@ -473,6 +495,7 @@ def main():
     if os.geteuid() != 0:
         print("[!] Нужны права root.", file=sys.stderr)
         sys.exit(1)
+    _lock_file = acquire_lock()
 
     parser = argparse.ArgumentParser(prog="fml_pkg_bin", description="Бинарный пакетник (amd64) для LFS")
     sub = parser.add_subparsers(dest="cmd", required=True)
