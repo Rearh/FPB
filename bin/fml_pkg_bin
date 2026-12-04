@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -17,6 +18,14 @@ REPO_CACHE = DB_DIR / "repo.json"
 INSTALLED_DB = DB_DIR / "installed.json"
 MANIFESTS_DIR = DB_DIR / "manifests"
 LOCK_FILE = DB_DIR / "lock"
+PACKAGE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
+
+
+def valid_pkg_name(pkg_name: object) -> bool:
+    return (
+        isinstance(pkg_name, str)
+        and PACKAGE_NAME_RE.fullmatch(pkg_name) is not None
+    )
 
 
 def get_repo_url() -> str:
@@ -145,6 +154,15 @@ def sync_repo():
 
         if not isinstance(repo_data, dict):
             raise ValueError("Repository index must be a JSON object")
+        invalid_names = [
+            name for name in repo_data
+            if not valid_pkg_name(name)
+        ]
+
+        if invalid_names:
+            raise ValueError(
+                f"Invalid package names: {invalid_names!r}"
+            )
 
         with temp_path.open("rb+") as downloaded_file:
             os.fsync(downloaded_file.fileno())
@@ -174,6 +192,9 @@ def resolve_pkg_url(raw_url: str) -> str:
 
 def install_pkg(pkg_name: str, visited: set = None):
     init_db()
+    if not valid_pkg_name(pkg_name):
+        print(f"[!] Invalid package name: {pkg_name!r}", file=sys.stderr)
+        sys.exit(1)
     if visited is None:
         visited = set()
 
@@ -427,6 +448,9 @@ def install_pkg(pkg_name: str, visited: set = None):
 
 def remove_pkg(pkg_name: str):
     init_db()
+    if not valid_pkg_name(pkg_name):
+        print(f"[!] Invalid package name: {pkg_name!r}", file=sys.stderr)
+        sys.exit(1)
     installed_db = load_json(INSTALLED_DB)
     if pkg_name not in installed_db:
         print(f"[!] Пакет '{pkg_name}' не установлен.", file=sys.stderr)
