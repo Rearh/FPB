@@ -295,7 +295,12 @@ def remove_pkg(pkg_name: str):
         if pkg_name in info.get("depends", []) and p != pkg_name
     ]
     if dependents:
-        print(f"[!] Внимание: от '{pkg_name}' зависят пакеты: {', '.join(dependents)}")
+        print(
+            f"[!] Cannot remove '{pkg_name}': required by installed packages: "
+            f"{', '.join(dependents)}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     manifest_file = MANIFESTS_DIR / f"{pkg_name}.list"
     if not manifest_file.exists():
