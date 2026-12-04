@@ -73,6 +73,33 @@ def save_json(path: Path, data: dict):
             except OSError:
                 pass
 
+def save_text(path: Path, content: str):
+    temp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temp_file:
+            temp_path = Path(temp_file.name)
+            temp_file.write(content)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+
+        os.replace(temp_path, path)
+        temp_path = None
+
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink()
+            except OSError:
+                pass
+
 def acquire_lock():
     lock_file = None
 
@@ -355,7 +382,10 @@ def install_pkg(pkg_name: str, visited: set = None):
                 if old_path.exists() or old_path.is_symlink():
                     old_path.unlink()
 
-        manifest_file.write_text("\n".join(installed_files) + "\n")
+        save_text(
+            manifest_file,
+            "\n".join(installed_files) + "\n"
+        )
         installed_db[pkg_name] = {"version": version, "depends": deps}
         save_json(INSTALLED_DB, installed_db)
 
