@@ -104,6 +104,37 @@ def validate_repo_data(data: object) -> None:
                 raise ValueError(
                     f"{name}: dependency '{dep}' is missing from repository"
                 )
+    states = {}
+
+    for start in data:
+        if states.get(start) == 2:
+            continue
+
+        states[start] = 1
+        stack = [(start, iter(data[start].get("depends", [])))]
+
+        while stack:
+            node, dependencies = stack[-1]
+
+            try:
+                dep = next(dependencies)
+            except StopIteration:
+                states[node] = 2
+                stack.pop()
+                continue
+
+            state = states.get(dep, 0)
+
+            if state == 1:
+                raise ValueError(
+                    f"Dependency cycle detected: '{node}' -> '{dep}'"
+                )
+
+            if state == 0:
+                states[dep] = 1
+                stack.append(
+                    (dep, iter(data[dep].get("depends", [])))
+                )
 
 def get_repo_url() -> str:
     if CONFIG_FILE.exists():
