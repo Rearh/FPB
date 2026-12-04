@@ -112,12 +112,9 @@ def install_pkg(pkg_name: str, visited: set = None):
 
         try:
             with tarfile.open(archive_path, "r:*") as tar:
-                tar.extractall(path=extract_dir, filter="fully_trusted")
-        except TypeError:
-            with tarfile.open(archive_path, "r:*") as tar:
-                tar.extractall(path=extract_dir)
-        except Exception as e:
-            print(f"[!] Ошибка распаковки архива: {e}", file=sys.stderr)
+                tar.extractall(path=extract_dir, filter="data")
+        except (tarfile.TarError, OSError, ValueError, TypeError) as e:
+            print(f"[!] Unsafe or invalid package archive: {e}", file=sys.stderr)
             sys.exit(1)
 
         installed_files = []
