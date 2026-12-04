@@ -117,6 +117,139 @@ def install_pkg(pkg_name: str, visited: set = None):
             print(f"[!] Unsafe or invalid package archive: {e}", file=sys.stderr)
             sys.exit(1)
 
+        manifest_file = MANIFESTS_DIR / f"{pkg_name}.list"
+
+        def canonical_install_path(path: Path) -> str:
+            try:
+                return str(path.parent.resolve(strict=False) / path.name)
+            except (OSError, RuntimeError) as e:
+                raise ValueError(
+                    f"Cannot resolve destination path {path}: {e}"
+                ) from e
+
+        conflicts = []
+
+        try:
+            own_files = {
+                canonical_install_path(Path(path))
+                for path in manifest_file.read_text(
+                    encoding="utf-8"
+                ).splitlines()
+                if path
+            } if manifest_file.exists() else set()
+
+            other_owners = {}
+
+            for other_manifest in MANIFESTS_DIR.glob("*.list"):
+                if other_manifest == manifest_file:
+                    continue
+
+                other_pkg = other_manifest.stem
+
+                for owned_path in other_manifest.read_text(
+                    encoding="utf-8"
+                ).splitlines():
+                    if owned_path:
+                        key = canonical_install_path(Path(owned_path))
+                        other_owners.setdefault(key, []).append(other_pkg)
+
+            seen_paths = set()
+
+            for root, dirs, files in os.walk(
+                extract_dir, followlinks=False
+            ):
+                for item in dirs:
+                    src_dir = Path(root) / item
+
+                    if src_dir.is_symlink():
+                        continue
+
+                    dst_dir = Path("/") / src_dir.relative_to(extract_dir)
+                    dst_dir_str = canonical_install_path(dst_dir)
+                    owners = other_owners.get(dst_dir_str, [])
+                    if owners:
+                        conflicts.append(
+                            f"{dst_dir_str}: path is owned by {', '.join(owners)}"
+                        )
+
+                    if dst_dir.is_symlink():
+                        if not dst_dir.is_dir():
+                            conflicts.append(
+                                f"{dst_dir}: broken or non-directory symlink"
+                            )
+                    elif dst_dir.exists() and not dst_dir.is_dir():
+                        conflicts.append(
+                            f"{dst_dir}: destination exists and is not a directory"
+                        )
+
+                entries = files + [
+                    d for d in dirs
+                    if (Path(root) / d).is_symlink()
+                ]
+
+                for item in entries:
+                    src = Path(root) / item
+                    dst = Path("/") / src.relative_to(extract_dir)
+                    dst_str = canonical_install_path(dst)
+
+                    if dst_str in seen_paths:
+                        conflicts.append(
+                            f"{dst_str}: duplicate destination path"
+                        )
+                        continue
+
+                    seen_paths.add(dst_str)
+
+                    owners = other_owners.get(dst_str, [])
+
+                    if owners:
+                        conflicts.append(
+                            f"{dst_str}: owned by {', '.join(owners)}"
+                        )
+                        continue
+
+                    if dst.exists() or dst.is_symlink():
+                        if dst_str not in own_files:
+                            conflicts.append(
+                                f"{dst_str}: already exists and is not owned by {pkg_name}"
+                            )
+                        elif dst.is_dir() and not dst.is_symlink():
+                            conflicts.append(
+                                f"{dst_str}: destination is a directory"
+                            )
+
+                    for parent in dst.parents:
+                        if parent == Path("/"):
+                            break
+
+                        if parent.is_symlink() and not parent.is_dir():
+                            conflicts.append(
+                                f"{parent}: broken or non-directory parent symlink"
+                            )
+                            break
+
+                        if parent.exists() and not parent.is_dir():
+                            conflicts.append(
+                                f"{parent}: parent is not a directory"
+                            )
+                            break
+
+        except (OSError, RuntimeError, ValueError) as e:
+            print(
+                f"[!] Cannot validate package paths: {e}",
+                file=sys.stderr
+            )
+            sys.exit(1)
+
+        if conflicts:
+            print(
+                "[!] Installation aborted: file conflicts detected.",
+                file=sys.stderr
+            )
+            for conflict in conflicts:
+                print(f"    {conflict}", file=sys.stderr)
+            sys.exit(1)
+
         installed_files = []
         for root, dirs, files in os.walk(extract_dir):
             rel_root = Path(root).relative_to(extract_dir)
