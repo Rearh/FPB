@@ -124,13 +124,46 @@ def acquire_lock():
 def sync_repo():
     init_db()
     url = f"{get_repo_url()}/repo.json"
+    temp_path = None
+
     print(f"[*] Синхронизация с {url}...")
+
     try:
-        urllib.request.urlretrieve(url, REPO_CACHE)
+        with tempfile.NamedTemporaryFile(
+            dir=REPO_CACHE.parent,
+            prefix=".repo.",
+            suffix=".tmp",
+            delete=False,
+        ) as temp_file:
+            temp_path = Path(temp_file.name)
+
+        urllib.request.urlretrieve(url, temp_path)
+
+        repo_data = json.loads(
+            temp_path.read_text(encoding="utf-8")
+        )
+
+        if not isinstance(repo_data, dict):
+            raise ValueError("Repository index must be a JSON object")
+
+        with temp_path.open("rb+") as downloaded_file:
+            os.fsync(downloaded_file.fileno())
+
+        os.replace(temp_path, REPO_CACHE)
+        temp_path = None
+
         print("[+] Репозиторий успешно обновлён.")
+
     except Exception as e:
         print(f"[!] Ошибка синхронизации: {e}", file=sys.stderr)
         sys.exit(1)
+
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink()
+            except OSError:
+                pass
 
 
 def resolve_pkg_url(raw_url: str) -> str:
