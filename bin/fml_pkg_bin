@@ -270,11 +270,37 @@ def install_pkg(pkg_name: str, visited: set = None):
 
         manifest_file = MANIFESTS_DIR / f"{pkg_name}.list"
         if pkg_name in installed_db and manifest_file.exists():
-            old_files = set(manifest_file.read_text().splitlines())
-            for old_f in old_files - set(installed_files):
-                p = Path(old_f)
-                if p.exists() or p.is_symlink():
-                    p.unlink()
+            old_files = {
+                line
+                for line in manifest_file.read_text(
+                    encoding="utf-8"
+                ).splitlines()
+                if line
+            }
+
+            new_file_keys = {
+                canonical_install_path(Path(path))
+                for path in installed_files
+            }
+
+            for old_f in old_files:
+                old_path = Path(old_f)
+                old_key = canonical_install_path(old_path)
+
+                if old_key in new_file_keys:
+                    continue
+
+                owners = other_owners.get(old_key, [])
+
+                if owners:
+                    print(
+                        f"[!] Keeping {old_path}: also owned by "
+                        f"{', '.join(owners)}"
+                    )
+                    continue
+
+                if old_path.exists() or old_path.is_symlink():
+                    old_path.unlink()
 
         manifest_file.write_text("\n".join(installed_files) + "\n")
         installed_db[pkg_name] = {"version": version, "depends": deps}
